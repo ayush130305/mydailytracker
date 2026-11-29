@@ -152,7 +152,7 @@ footer{margin-top:20px;font:400 12px var(--mono);color:var(--mute);display:flex;
 </div>
 
 <script>
-const BUILD = '2026-11-29-a';
+const BUILD = '2026-11-29-b';
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
 const pad = n => String(n).padStart(2, '0');
@@ -185,12 +185,12 @@ const DEFAULT = {
     sync: { repo: 'ayush130305/mydailytracker-data', path: 'data/state.json', branch: 'main' }
   },
   layout: { cur: 0, pages: [
-    { id: 'p1', name: 'Today', widgets: [{ id: 'focus', type: 'focus', size: 1 }, { id: 'tasks', type: 'tasks', size: 1 }, { id: 'tomorrow1', type: 'tomorrow', size: 1 }, { id: 'habits', type: 'habits', size: 1 }, { id: 'week', type: 'week', size: 1 }, { id: 'log', type: 'log', size: 1 }, { id: 'drill', type: 'drill', size: 1 }] },
+    { id: 'p1', name: 'Today', widgets: [{ id: 'focus', type: 'focus', size: 1 }, { id: 'tasks', type: 'tasks', size: 1 }, { id: 'habits', type: 'habits', size: 1 }, { id: 'week', type: 'week', size: 1 }, { id: 'log', type: 'log', size: 1 }, { id: 'drill', type: 'drill', size: 1 }] },
     { id: 'p2', name: 'Plan', widgets: [{ id: 'board1', type: 'board', size: 2 }, { id: 'ideas1', type: 'ideas', size: 1 }, { id: 'review1', type: 'review', size: 1 }, { id: 'links1', type: 'links', size: 1 }, { id: 'pad1', type: 'pad', size: 1 }] },
     { id: 'p3', name: 'Track', widgets: [{ id: 'money', type: 'money', size: 1 }, { id: 'counters1', type: 'counters', size: 1 }, { id: 'runs1', type: 'runs', size: 1 }, { id: 'heat1', type: 'heat', size: 1 }, { id: 'watch1', type: 'watch', size: 1 }, { id: 'clocks1', type: 'clocks', size: 1 }] },
     { id: 'p4', name: 'Settings', widgets: [{ id: 'sync', type: 'sync', size: 1 }] }
   ] },
-  wd: {}, mig: { tm: 1 },
+  wd: {},
   days: {}, expenses: [], drill: { date: '', i: 0 }, savedAt: 0
 };
 let S = structuredClone(DEFAULT);
@@ -208,14 +208,7 @@ function merge(r) {
   const L = r.layout;
   out.layout = (L && Array.isArray(L.pages) && L.pages.length && L.pages.every(p => Array.isArray(p.widgets))) ? L : structuredClone(DEFAULT.layout);
   if (typeof out.layout.cur !== 'number') out.layout.cur = 0;
-  out.mig = Object.assign({}, r.mig);
-  if (!out.mig.tm) {
-    out.mig.tm = 1;
-    if (!out.layout.pages.some(p => p.widgets.some(w => w.type === 'tomorrow'))) {
-      const pg = out.layout.pages[0], k = pg.widgets.findIndex(w => w.type === 'tasks');
-      pg.widgets.splice(k >= 0 ? k + 1 : pg.widgets.length, 0, { id: 'tomorrow1', type: 'tomorrow', size: 1 });
-    }
-  }
+  out.layout.pages.forEach(pg => { pg.widgets = pg.widgets.filter(w => w.type !== 'tomorrow'); });
   if (!out.wd || typeof out.wd !== 'object') out.wd = {};
   if (!out.days || typeof out.days !== 'object') out.days = {};
   if (!Array.isArray(out.expenses)) out.expenses = [];
@@ -407,16 +400,26 @@ function renderFocus() {
   if (running) tick();
 }
 
-/* ---------- today's list ---------- */
+/* ---------- planner: plan today, tomorrow or any day ---------- */
+let viewD = null;
+const vd = () => viewD || todayISO();
 function renderTasks() {
-  const d = getDay(todayISO()), y = getDay(addDays(todayISO(), -1));
-  const carry = y.tasks.filter(t => !t.done && !d.tasks.some(x => x.t === t.t));
+  const t0 = todayISO(), v = vd(), d = getDay(v), nx = addDays(v, 1);
+  const pull = getDay(addDays(v, -1)).tasks.filter(t => !t.done && !d.tasks.some(x => x.t === t.t));
+  const push = d.tasks.filter(t => !t.done && !getDay(nx).tasks.some(x => x.t === t.t));
+  const strip = [...Array(7)].map((_, i) => addDays(t0, i)); if (!strip.includes(v)) strip.push(v);
+  const lbl = x => x === t0 ? 'Today' : x === addDays(t0, 1) ? 'Tomorrow' : new Date(x + 'T12:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric' });
+  const full = new Date(v + 'T12:00:00').toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' });
+  const order = d.tasks.map((t, i) => ({ t, i })).sort((a, b) => (a.t.at && b.t.at) ? a.t.at.localeCompare(b.t.at) : a.t.at ? -1 : b.t.at ? 1 : a.i - b.i);
   box('cTasks').innerHTML = `
-    <h2><span>Today's list</span><span>${d.tasks.filter(t => t.done).length}/${d.tasks.length}</span></h2>
-    ${d.top ? `<div class="ans"><span class="muted mono" style="font-size:11px">TOP PRIORITY</span><br>${esc(d.top)}</div>` : ''}
-    <form class="row" id="taskForm"><input class="grow" id="taskIn" placeholder="What has to happen today" aria-label="New task"><button class="btn pri" type="submit">Add</button></form>
-    <div class="list">${d.tasks.map((t, i) => `<div class="item ${t.done ? 'done' : ''}"><button class="box ${t.done ? 'on' : ''}" data-act="tog-task" data-i="${i}" aria-label="Toggle">${t.done ? '✓' : ''}</button><span class="t">${t.at ? `<span class="mono muted">${esc(t.at)}</span> ` : ''}${esc(t.t)}</span><button class="x" data-act="del-task" data-i="${i}" aria-label="Delete">×</button></div>`).join('') || '<span class="muted">Nothing yet. Add the three things that matter.</span>'}</div>
-    ${carry.length ? `<div class="row"><button class="btn tiny" data-act="carry">Carry over ${carry.length} from yesterday</button></div>` : ''}`;
+    <h2><span>Planner</span><span>${esc(full)} · ${d.tasks.filter(t => t.done).length}/${d.tasks.length}</span></h2>
+    <div class="row" style="gap:4px"><button class="btn tiny" data-act="pl-step" data-n="-1" aria-label="Previous day">‹</button><button class="btn tiny" data-act="pl-step" data-n="1" aria-label="Next day">›</button><input type="date" data-pldate="1" value="${v}" aria-label="Jump to a date" style="width:140px;padding:3px 8px;font-size:12px"></div>
+    <div class="row" style="gap:6px">${strip.map(x => { const n = getDay(x).tasks.filter(t => !t.done).length; return `<button class="chip ${x === v ? 'on' : ''}" data-act="pl-day" data-d="${x}">${lbl(x)}${n ? ' · ' + n : ''}</button>`; }).join('')}</div>
+    <input data-pltop="1" value="${esc(d.top || '')}" placeholder="Top priority for ${v === t0 ? 'today' : lbl(v)}" aria-label="Top priority">
+    <form class="row" id="taskForm"><input type="time" id="taskAt" aria-label="Time" style="width:100px"><input class="grow" id="taskIn" placeholder="${v === t0 ? 'What has to happen today' : 'Add to ' + esc(lbl(v))}" aria-label="New task"><button class="btn pri" type="submit">Add</button></form>
+    <div class="list">${order.map(({ t, i }) => `<div class="item ${t.done ? 'done' : ''}"><button class="box ${t.done ? 'on' : ''}" data-act="tog-task" data-i="${i}" aria-label="Toggle">${t.done ? '✓' : ''}</button><span class="t">${t.at ? `<span class="mono muted">${esc(t.at)}</span> ` : ''}${esc(t.t)}</span><button class="x" data-act="del-task" data-i="${i}" aria-label="Delete">×</button></div>`).join('') || '<span class="muted">Nothing planned for this day yet.</span>'}</div>
+    ${pull.length || push.length ? `<div class="row">${pull.length ? `<button class="btn tiny" data-act="carry">${v === t0 ? 'Carry over' : 'Pull'} ${pull.length} unfinished from the day before</button>` : ''}${push.length ? `<button class="btn tiny" data-act="push">Push ${push.length} unfinished to the next day</button>` : ''}</div>` : ''}
+    <textarea style="min-height:52px" data-plnote="1" placeholder="Notes for this day: prep, reminders, what to pack" aria-label="Notes for this day">${esc(d.plan || '')}</textarea>`;
 }
 
 /* ---------- habits ---------- */
@@ -532,13 +535,20 @@ document.addEventListener('click', e => {
     case 'stop': stopTimer(); break;
     case 'subj': S.settings.lastSubject = el.dataset.v; save(); renderFocus(); break;
     case 'dur': S.settings.focus = +el.dataset.v; save(); renderFocus(); break;
-    case 'tog-task': d.tasks[i].done = !d.tasks[i].done; save(); renderTasks(); renderHeader(); break;
-    case 'del-task': d.tasks.splice(i, 1); save(); renderTasks(); renderHeader(); break;
+    case 'tog-task': { const dv = dayW(vd()); dv.tasks[i].done = !dv.tasks[i].done; save(); renderTasks(); renderHeader(); break; }
+    case 'del-task': dayW(vd()).tasks.splice(i, 1); save(); renderTasks(); renderHeader(); break;
     case 'carry': {
-      const y = getDay(addDays(todayISO(), -1));
-      y.tasks.filter(t => !t.done && !d.tasks.some(x => x.t === t.t)).forEach(t => d.tasks.push({ t: t.t, done: false }));
+      const dv = dayW(vd()), pr = getDay(addDays(vd(), -1));
+      pr.tasks.filter(t => !t.done && !dv.tasks.some(x => x.t === t.t)).forEach(t => dv.tasks.push({ t: t.t, done: false, at: t.at || '' }));
       save(); renderTasks(); renderHeader(); break;
     }
+    case 'push': {
+      const dv = dayW(vd()), nx = dayW(addDays(vd(), 1)), keep = [];
+      dv.tasks.forEach(t => { if (!t.done && !nx.tasks.some(y => y.t === t.t)) nx.tasks.push({ t: t.t, done: false, at: t.at || '' }); else keep.push(t); });
+      dv.tasks = keep; save(); renderTasks(); renderHeader(); break;
+    }
+    case 'pl-day': viewD = el.dataset.d === todayISO() ? null : el.dataset.d; renderTasks(); break;
+    case 'pl-step': viewD = addDays(vd(), +el.dataset.n); if (viewD === todayISO()) viewD = null; renderTasks(); break;
     case 'tog-h': d.habits[el.dataset.id] = !d.habits[el.dataset.id]; save(); renderHabits(); renderHeader(); break;
     case 'edit-h': editH = !editH; renderHabits(); break;
     case 'edit-t': editT = !editT; renderFocus(); break;
@@ -552,8 +562,6 @@ document.addEventListener('click', e => {
     case 'sync-now': syncNow(); break;
     case 'export': exportData(); break;
     case 'import': importData(); break;
-    case 'tm-del': { dayW(tomorrowISO()).tasks.splice(i, 1); save(); CAT.tomorrow && placedRefresh('tomorrow'); break; }
-    case 'tm-move': { const tm = dayW(tomorrowISO()); const keep = []; d.tasks.forEach(x => { if (!x.done && !tm.tasks.some(y => y.t === x.t)) tm.tasks.push({ t: x.t, done: false, at: x.at || '' }); else keep.push(x); }); d.tasks = keep; save(); placedRefresh('tomorrow'); renderTasks(); renderHeader(); break; }
     case 'customize': editL = !editL; renderTabs(); renderGrid(); renderGallery(); break;
     case 'page': S.layout.cur = i; save(); renderTabs(); renderGrid(); break;
     case 'page-add': S.layout.pages.push({ id: uid(), name: 'New page', widgets: [] }); S.layout.cur = S.layout.pages.length - 1; save(); renderTabs(); renderGrid(); renderGallery(); break;
@@ -594,7 +602,7 @@ document.addEventListener('submit', e => {
   const f = e.target.id, d = dayW();
   if (f === 'taskForm') {
     const v = $('#taskIn').value.trim(); if (!v) return;
-    d.tasks.push({ t: v, done: false }); save(); renderTasks(); renderHeader(); $('#taskIn').focus();
+    dayW(vd()).tasks.push({ t: v, done: false, at: $('#taskAt').value || '' }); save(); renderTasks(); renderHeader(); $('#taskIn').focus();
   } else if (f === 'habitForm') {
     const v = $('#habitIn').value.trim(); if (!v) return;
     S.settings.habits.push({ id: uid(), name: v }); save(); renderHabits(); renderHeader(); $('#habitIn').focus();
@@ -616,6 +624,7 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.cd !== undefined) { S.settings.dates[+t.dataset.cd][t.dataset.f] = t.value; save(); if (t.dataset.f === 'date') renderCD(); }
   if (t.dataset.repo !== undefined) { S.settings.sync.repo = t.value.trim() || DEFAULT.settings.sync.repo; ghSha = null; save(); }
+  if (t.dataset.pldate !== undefined && t.value) { viewD = t.value === todayISO() ? null : t.value; renderTasks(); }
   if (t.dataset.pn !== undefined) { curPage().name = t.value.trim() || 'Page'; save(); renderTabs(); }
   if (t.dataset.hs !== undefined) { wdata(findInst(t.dataset.w)).src = t.value; save(); refresh(t.dataset.w); }
   if (t.dataset.tn !== undefined) {
@@ -631,8 +640,8 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('input', e => {
   if (e.target.dataset && e.target.dataset.wnote) { const dd = wdata(findInst(e.target.dataset.w)), wk = weekStart(); (dd.weeks[wk] || (dd.weeks[wk] = {}))[e.target.dataset.wnote] = e.target.value; save(); }
-  if (e.target.dataset && e.target.dataset.tmtop) { dayW(tomorrowISO()).top = e.target.value; save(); }
-  if (e.target.dataset && e.target.dataset.tmnote) { dayW(tomorrowISO()).plan = e.target.value; save(); }
+  if (e.target.dataset && e.target.dataset.pltop) { dayW(vd()).top = e.target.value; save(); }
+  if (e.target.dataset && e.target.dataset.plnote) { dayW(vd()).plan = e.target.value; save(); }
   if (e.target.dataset && e.target.dataset.pad) { wdata(findInst(e.target.dataset.w)).text = e.target.value; save(); }
   if (e.target.id === 'logIn') { dayW().log = e.target.value; save(); }
   if (e.target.dataset && e.target.dataset.cd !== undefined && e.target.dataset.f === 'label') { S.settings.dates[+e.target.dataset.cd].label = e.target.value; save(); }
@@ -656,7 +665,6 @@ const fmtPace = p => { if (!isFinite(p) || p <= 0) return '–'; let m = Math.fl
 const head = (t, r) => `<h2><span>${t}</span><span>${r === undefined ? '' : r}</span></h2>`;
 const curPage = () => { const L = S.layout; if (L.cur >= L.pages.length) L.cur = 0; return L.pages[L.cur]; };
 const placed = t => S.layout.pages.some(p => p.widgets.some(w => w.type === t));
-const placedRefresh = t => S.layout.pages.forEach(p => p.widgets.filter(w => w.type === t).forEach(w => { if (document.getElementById('w-' + w.id)) CAT[t].fill(w); }));
 const delItem = (el, key) => { const w = findInst(el.dataset.w), dd = wdata(w); dd[key] = dd[key].filter(x => x.id !== el.dataset.id); save(); refresh(w.id); };
 const A = (w, extra) => `data-w="${w.id}" ${extra || ''}`;
 
@@ -817,35 +825,16 @@ function wClocks(w) {
 }
 
 
-/* ---------- widget: plan tomorrow (writes into tomorrow's day, so it lands in Today's list at midnight) ---------- */
-const tomorrowISO = () => addDays(todayISO(), 1);
-function wTomorrow(w) {
-  const tm = tomorrowISO(), d = getDay(tm), t = getDay(todayISO());
-  const undone = t.tasks.filter(x => !x.done && !d.tasks.some(y => y.t === x.t));
-  const label = new Date(tm + 'T12:00:00').toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' });
-  const tomorrowFocus = fmtMin(focusSum(getDay(addDays(tm, -7))));
-  wEl(w).innerHTML = head('Plan tomorrow', esc(label)) + `
-    <label class="muted" style="font-size:12px">The one thing that must happen</label>
-    <input data-tmtop="1" value="${esc(d.top || '')}" placeholder="Top priority" aria-label="Top priority">
-    <form class="row" data-form="tm-add" ${A(w)}><input type="time" name="at" aria-label="Time" style="width:100px"><input class="grow" name="t" placeholder="Add to tomorrow" aria-label="Task" required><button class="btn pri" type="submit">Add</button></form>
-    <div class="list">${d.tasks.map((x, i) => `<div class="item"><span class="t">${x.at ? `<span class="mono muted">${esc(x.at)}</span> ` : ''}${esc(x.t)}</span><button class="x" data-act="tm-del" data-i="${i}" aria-label="Remove">×</button></div>`).join('') || '<span class="muted">Nothing planned yet.</span>'}</div>
-    ${undone.length ? `<div class="row"><button class="btn tiny" data-act="tm-move">Move ${undone.length} unfinished from today</button></div>` : ''}
-    <label class="muted" style="font-size:12px">Notes for tomorrow</label>
-    <textarea style="min-height:56px" data-tmnote="1" placeholder="Prep, reminders, what to pack" aria-label="Notes for tomorrow">${esc(d.plan || '')}</textarea>
-    <div class="muted mono" style="font-size:11px">Appears in Today's list at midnight. Same day last week: ${tomorrowFocus} focused.</div>`;
-}
-
 /* ---------- catalog: every widget a page can hold ---------- */
 const CAT = {
   focus:    { name: 'Focus timer', desc: 'Timed sessions with editable tags', single: true, el: 'cFocus', size: 1, fill: () => renderFocus() },
-  tasks:    { name: "Today's list", desc: 'Tasks for the day with carry-over', single: true, el: 'cTasks', size: 1, fill: () => renderTasks() },
+  tasks:    { name: 'Planner', desc: 'Plan today, tomorrow or any day ahead, with times and notes', single: true, el: 'cTasks', size: 1, fill: () => renderTasks() },
   habits:   { name: 'Habits', desc: 'Daily checks with streaks', single: true, el: 'cHabits', size: 1, fill: () => renderHabits() },
   week:     { name: 'Last 7 days', desc: 'Focus hours per day and subject', single: true, el: 'cWeek', size: 1, fill: () => renderWeek() },
   money:    { name: 'Spending', desc: 'Quick expense log with monthly totals', single: true, el: 'cMoney', size: 1, fill: () => renderMoney() },
   drill:    { name: 'Daily drill', desc: 'One technical question a day', single: true, el: 'cDrill', size: 1, fill: () => renderDrill() },
   log:      { name: 'End-of-day log', desc: 'One line on what you shipped', single: true, el: 'cLog', size: 1, fill: () => renderLog() },
   sync:     { name: 'Sync and backup', desc: 'GitHub sync, export and import', single: true, el: 'cSync', size: 1, fill: () => renderSync() },
-  tomorrow: { name: 'Plan tomorrow', desc: 'Top priority, timed tasks and notes for the next day', size: 1, init: () => ({}), fill: wTomorrow },
   board:    { name: 'Project board', desc: 'Three-column kanban for your builds', size: 2, init: () => ({ cards: [{ id: 'k1', t: 'PolarFire contest plan', col: 0 }, { id: 'k2', t: 'I3C controller phase 1', col: 1 }, { id: 'k3', t: 'Vinuwa vs Icarus tests', col: 1 }] }), fill: wBoard },
   ideas:    { name: 'Idea inbox', desc: 'Quick capture with #tags, promote to a task', size: 1, init: () => ({ items: [] }), fill: wIdeas },
   review:   { name: 'Weekly review', desc: 'Auto stats plus three prompts', size: 1, init: () => ({ weeks: {} }), fill: wReview },
@@ -861,8 +850,7 @@ const CAT = {
 function wForm(kind, form) {
   const id = form.dataset.w, w = findInst(id); if (!w) return;
   const d = wdata(w), fd = new FormData(form), g = k => String(fd.get(k) || '').trim();
-  if (kind === 'tm-add' && g('t')) { dayW(tomorrowISO()).tasks.push({ t: g('t'), done: false, at: g('at') }); }
-  else if (kind === 'b-add' && g('t')) d.cards.push({ id: uid(), t: g('t'), col: 0 });
+  if (kind === 'b-add' && g('t')) d.cards.push({ id: uid(), t: g('t'), col: 0 });
   else if (kind === 'i-add' && g('t')) d.items.unshift({ id: uid(), t: g('t'), ts: Date.now() });
   else if (kind === 'c-add' && g('name')) d.items.push({ id: uid(), name: g('name'), goal: parseFloat(g('goal')) || 0, step: parseFloat(g('step')) || 1 });
   else if (kind === 'r-add') { const km = parseFloat(g('km')), min = parseFloat(g('min')); if (!(km > 0)) return; d.runs.push({ id: uid(), date: todayISO(), km, min: min > 0 ? min : 0, note: g('note') }); }
@@ -882,7 +870,7 @@ setStatus('Saved on this device');
 if (T.end && T.end <= Date.now()) finishTimer();
 setInterval(tick, 500);
 let lastDay = todayISO();
-setInterval(() => { const t = todayISO(); if (t !== lastDay) { lastDay = t; showAns = false; renderAll(); } }, 60000);
+setInterval(() => { const t = todayISO(); if (t !== lastDay) { lastDay = t; showAns = false; viewD = null; renderAll(); } }, 60000);
 initDb();
 if (getTok()) syncNow();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && getTok() && !T.end) syncNow(); });
